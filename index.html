@@ -220,7 +220,7 @@ const lvIcon = { '高': '🔴', '中': '🟡', '低': '🟢', 'なし': '⚪' };
 async function openExplain(id, force) {
   const it = DATA.items.find(x => x.id === id);
   $('#sheetTitle').textContent = it.title;
-  $('#sheetBody').innerHTML = '<div class="spin"></div><div class="empty" style="padding:0">AIが図解を作成中…（20秒ほど）</div>';
+  $('#sheetBody').innerHTML = '<div class="spin"></div><div class="empty" style="padding:0">AIが資料を読んで図解を作成中…（PDFがあると1分ほど）</div>';
   $('#sheet').style.display = 'block';
   document.body.style.overflow = 'hidden';
   try {
@@ -255,6 +255,7 @@ function drawExplain(d, it) {
   if (todo.length) h += `<div class="x-sec x-todo"><h3>✅ やること・確認すること</h3>${todo.map(t => `<label><input type="checkbox"><span>${esc(t)}</span></label>`).join('')}</div>`;
   const terms = arr(d.terms);
   if (terms.length) h += `<div class="x-sec"><h3>📘 用語</h3><dl class="x-terms">${terms.map(t => `<dt>${esc(t.word || '')}</dt><dd>${esc(t.meaning || '')}</dd>`).join('')}</dl></div>`;
+  if (arr(d.pdfs).length) h += `<div class="x-sec"><h3>📎 読んだ資料</h3>${arr(d.pdfs).map(n => `<div style="font-size:13px;padding:3px 0">・${esc(n)}</div>`).join('')}</div>`;
   h += `<div class="x-warn">⚠️ AIによる要約です。正確な内容は必ず原文で確認してください。${d.hasBody ? '' : '<br>原文を読み込めなかったため、タイトルからの解説です。'}${d.caution ? '<br>' + esc(d.caution) : ''}</div>`;
   h += `<div class="x-foot"><a href="${esc(it.url)}" target="_blank" rel="noopener">原文を開く</a><button data-re="${it.id}">作り直す</button></div>`;
   return h;

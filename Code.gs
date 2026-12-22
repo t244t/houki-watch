@@ -387,6 +387,26 @@ function resetEgov() {
 }
 
 /* ================= AI解説（Gemini） ================= */
+const MAX_PDFS = 3;
+
+/** 記事ページから資料PDFのリンクを拾う（資料・概要・案などを優先） */
+function findPdfs_(html, pageUrl) {
+  const base = pageUrl.match(/^https?:\/\/[^/]+/)[0];
+  const re = /<a\s[^>]*href=["']([^"'#]+\.pdf)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const out = [], seen = {};
+  let m;
+  while ((m = re.exec(html))) {
+    let href = m[1].trim();
+    if (href.indexOf('http') !== 0) href = href.charAt(0) === '/' ? base + href : pageUrl.replace(/[^/]*$/, '') + href;
+    if (seen[href]) continue;
+    seen[href] = 1;
+    const name = m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() || href.split('/').pop();
+    const score = (/概要|ポイント|方向性|資料|案|改正|あらまし/.test(name) ? 2 : 0) + (/参考|名簿|座席|議事次第/.test(name) ? -3 : 0);
+    out.push({ url: href, name: name, score: score, i: out.length });
+  }
+  return out.sort((a, b) => b.score - a.score || a.i - b.i);
+}
+
 const DEFAULT_PROFILE = '福岡県糸島市で多品目の農業（7圃場・18品目）を営み、農産物直売所や商業施設で直売している。' +
   '従業員を雇用しており、就労継続支援B型事業所の開設も予定している。';
 
@@ -403,11 +423,16 @@ function explain_(id, force) {
   const r = s.getRange(f.getRow(), 1, 1, ITEM_HEAD.length).getValues()[0];
   const title = r[4], url = r[5], cats = String(r[6]).replace(/\|/g, ' / '), date = r[2], src = r[3];
 
-  // 原文テキスト（取れなければタイトルのみで解説）
+  // 原文テキスト＋ページ内のPDF資料（取れなければタイトルのみで解説）
   let body = '';
-  if (!/\.pdf(\?|$)/i.test(url)) {
+  let pdfs = [];
+  if (/\.pdf(\?|$)/i.test(url)) {
+    pdfs = [{ url: url, name: 'この記事のPDF' }];
+  } else {
     try {
-      body = getText_(url).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<nav[\s\S]*?<\/nav>|<header[\s\S]*?<\/header>|<footer[\s\S]*?<\/footer>/gi, ' ')
+      const raw = getText_(url);
+      pdfs = findPdfs_(raw, url);
+      body = raw.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<nav[\s\S]*?<\/nav>|<header[\s\S]*?<\/header>|<footer[\s\S]*?<\/footer>/gi, ' ')
         .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim().slice(0, 14000);
     } catch (e) { body = ''; }
   }
@@ -418,12 +443,28 @@ function explain_(id, force) {
   const model = props.getProperty('GEMINI_MODEL') || 'gemini-2.5-flash';
   const profile = props.getProperty('USER_PROFILE') || DEFAULT_PROFILE;
 
+  // PDFを取得（Gemini に直接読ませる）
+  const pdfParts = [], read = [];
+  let total = 0;
+  pdfs.slice(0, MAX_PDFS).forEach(pd => {
+    try {
+      const r2 = UrlFetchApp.fetch(pd.url, { muteHttpExceptions: true, followRedirects: true });
+      if (r2.getResponseCode() !== 200) return;
+      const b = r2.getBlob().getBytes();
+      if (b.length > 8e6 || total + b.length > 15e6) return;
+      total += b.length;
+      pdfParts.push({ inline_data: { mime_type: 'application/pdf', data: Utilities.base64Encode(b) } });
+      read.push(pd.name);
+    } catch (e) { /* 読めないPDFは飛ばす */ }
+  });
+
   const prompt = [
     'あなたは法律・行政情報を、専門家でない事業者にわかりやすく図解する解説者です。',
     '次の情報を読み、指定のJSONだけを出力してください。',
     '',
     '# ルール',
-    '- 根拠は「原文テキスト」と「タイトル」だけ。書かれていないことを事実として書かない。',
+    '- 根拠は「原文テキスト」「添付PDF資料」「タイトル」だけ。書かれていないことを事実として書かない。',
+    '- 添付PDFがあれば、それを最も重視して具体的な数字・日付・変更点を拾う。',
     '- 原文が少ない・取得できない場合は、タイトルから言える範囲にとどめ、推測した文には末尾に「（推測）」と付ける。',
     '- やさしい日本語。1項目は短く（40字以内目安）。専門用語は terms で説明。',
     '- 該当しない項目は空配列 [] または空文字にする。無理に埋めない。',
@@ -456,12 +497,15 @@ function explain_(id, force) {
     '',
     '# 原文テキスト',
     body || '（取得できませんでした）',
+    '',
+    '# 添付PDF資料',
+    read.length ? read.join(' / ') : '（なし）',
   ].join('\n');
 
   const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + key, {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     payload: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      contents: [{ role: 'user', parts: [{ text: prompt }].concat(pdfParts) }],
       generationConfig: { temperature: 0.3, responseMimeType: 'application/json' },
     }),
   });
@@ -471,7 +515,8 @@ function explain_(id, force) {
   let data;
   try { data = JSON.parse(txt.replace(/^```(json)?|```$/g, '').trim()); }
   catch (e) { return { error: '解説の形式が読めませんでした。もう一度お試しください' }; }
-  data.hasBody = !!body;
+  data.hasBody = body.length > 200 || read.length > 0;
+  data.pdfs = read;
 
   const json = JSON.stringify(data);
   if (hit) ex.getRange(hit.getRow(), 2, 1, 2).setValues([[fmt_(new Date()), json]]);
