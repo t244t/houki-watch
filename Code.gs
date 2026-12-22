@@ -455,6 +455,7 @@ function explain_(id, force) {
       total += b.length;
       pdfParts.push({ inline_data: { mime_type: 'application/pdf', data: Utilities.base64Encode(b) } });
       read.push(pd.name);
+      pd.read = true;
     } catch (e) { /* 読めないPDFは飛ばす */ }
   });
 
@@ -518,7 +519,8 @@ function explain_(id, force) {
   try { data = JSON.parse(txt.replace(/^```(json)?|```$/g, '').trim()); }
   catch (e) { return { error: '解説の形式が読めませんでした。もう一度お試しください' }; }
   data.hasBody = body.length > 200 || read.length > 0;
-  data.pdfs = read;
+  // ページ内のPDF（最大10件）。AIが読んだものは read:true
+  data.pdfs = pdfs.slice(0, 10).map(pd => ({ name: pd.name, url: pd.url, read: !!pd.read }));
 
   const json = JSON.stringify(data);
   if (hit) ex.getRange(hit.getRow(), 2, 1, 2).setValues([[fmt_(new Date()), json]]);

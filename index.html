@@ -74,6 +74,11 @@
   .x-todo label{display:flex;gap:8px;padding:6px 0;line-height:1.5}
   .x-todo input{width:18px;height:18px;margin-top:2px;accent-color:var(--acc)}
   .x-terms dt{font-weight:bold;color:var(--acc);margin-top:6px}.x-terms dd{margin:2px 0 0 0;color:#444;line-height:1.5}
+  .x-pdf{display:flex;align-items:center;gap:8px;padding:10px;margin-top:6px;border:1px solid var(--line);border-radius:10px;background:#fafaf7;color:var(--ink);text-decoration:none;font-size:13px;line-height:1.4}
+  .x-pdf:first-of-type{margin-top:0}
+  .x-pdf .n{flex:1}
+  .x-pdf em{font-style:normal;font-size:11px;background:var(--acc2);color:var(--acc);border-radius:6px;padding:2px 6px;white-space:nowrap}
+  .x-pdf .go{color:var(--acc);font-weight:bold;white-space:nowrap}
   .x-warn{background:#fff8e6;border:1px solid #f0d58c;border-radius:12px;padding:10px 12px;margin-top:10px;font-size:13px;line-height:1.6}
   .x-foot{display:flex;gap:8px;margin-top:12px}
   .x-foot a,.x-foot button{flex:1;text-align:center;border:1px solid var(--acc);border-radius:10px;padding:10px;font-weight:bold;font-size:14px;text-decoration:none;color:var(--acc);background:#fff}
@@ -255,7 +260,11 @@ function drawExplain(d, it) {
   if (todo.length) h += `<div class="x-sec x-todo"><h3>✅ やること・確認すること</h3>${todo.map(t => `<label><input type="checkbox"><span>${esc(t)}</span></label>`).join('')}</div>`;
   const terms = arr(d.terms);
   if (terms.length) h += `<div class="x-sec"><h3>📘 用語</h3><dl class="x-terms">${terms.map(t => `<dt>${esc(t.word || '')}</dt><dd>${esc(t.meaning || '')}</dd>`).join('')}</dl></div>`;
-  if (arr(d.pdfs).length) h += `<div class="x-sec"><h3>📎 読んだ資料</h3>${arr(d.pdfs).map(n => `<div style="font-size:13px;padding:3px 0">・${esc(n)}</div>`).join('')}</div>`;
+  const pdfs = arr(d.pdfs).map(p => typeof p === 'string' ? { name: p, url: '', read: true } : p);
+  if (pdfs.length) h += `<div class="x-sec"><h3>📎 添付資料</h3>${pdfs.map(p => p.url
+      ? `<a class="x-pdf" href="${esc(p.url)}" target="_blank" rel="noopener"><span>📄</span><span class="n">${esc(p.name)}</span>${p.read ? '<em>AIが読んだ</em>' : ''}<span class="go">開く ›</span></a>`
+      : `<div class="x-pdf"><span>📄</span><span class="n">${esc(p.name)}</span><em>AIが読んだ</em></div>`).join('')}
+    ${pdfs.some(p => !p.url) ? '<div style="font-size:12px;color:#888;margin-top:4px">「作り直す」を押すと開くボタンが付きます</div>' : ''}</div>`;
   h += `<div class="x-warn">⚠️ AIによる要約です。正確な内容は必ず原文で確認してください。${d.hasBody ? '' : '<br>原文を読み込めなかったため、タイトルからの解説です。'}${d.caution ? '<br>' + esc(d.caution) : ''}</div>`;
   h += `<div class="x-foot"><a href="${esc(it.url)}" target="_blank" rel="noopener">原文を開く</a><button data-re="${it.id}">作り直す</button></div>`;
   return h;
