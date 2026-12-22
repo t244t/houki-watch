@@ -7,7 +7,7 @@
 const SPREADSHEET_ID = '';
 const TZ = 'Asia/Tokyo';
 const SH = { ITEMS: '記事', CATS: '分類', SRC: '情報源', SEEN: '取得済' };
-const ITEM_HEAD = ['ID', '取得日時', '公開日', '情報源', 'タイトル', 'URL', '分類', '既読', '★'];
+const ITEM_HEAD = ['ID', '取得日時', '公開日', '情報源', 'タイトル', 'URL', '分類', '既読', '★', '種別'];
 const KEEP_ITEMS = 3000;   // 記事シートに残す最大件数
 const KEEP_SEEN = 8000;    // 取得済IDの最大保持数
 const EGOV_BACK_DAYS = 14; // e-Gov 初回にさかのぼる日数
@@ -84,7 +84,8 @@ function classify_(text, cats) {
 }
 
 /* ================= 収集 ================= */
-function collectAll() {
+function collectAll(opt) {
+  const silent = opt === 'silent';
   const props = PropertiesService.getScriptProperties();
   const firstRun = props.getProperty('INIT_DONE') !== '1';
   const cats = loadCats_();
@@ -112,9 +113,9 @@ function collectAll() {
       if (seen.has(id)) return;
       seen.add(id);
       newSeen.push([id, fmt_(now)]);
-      const c = classify_(it.title + ' ' + (it.extra || ''), cats);
+      const c = classify_(it.ctext || it.title, cats);
       if (!c.length) return;           // どの分類にも当たらないものは保存しない
-      newItems.push([id, fmt_(now), it.date || fmt_(now, 'yyyy/MM/dd'), name, it.title, it.url, c.join('|'), false, false]);
+      newItems.push([id, fmt_(now), it.date || fmt_(now, 'yyyy/MM/dd'), name, it.title, it.url, c.join('|'), false, false, it.kind || 'お知らせ']);
     });
   });
 
@@ -127,7 +128,7 @@ function collectAll() {
   trim_(SH.ITEMS, KEEP_ITEMS, true);
   trim_(SH.SEEN, KEEP_SEEN, false);
 
-  if (!firstRun && newItems.length) notifyLine_(newItems);
+  if (!firstRun && !silent && newItems.length) notifyLine_(newItems);
   props.setProperty('INIT_DONE', '1');
   props.setProperty('LAST_RUN', fmt_(now));
   console.log(log.join('\n'));
@@ -233,16 +234,28 @@ function fetchEgov_() {
         const infos = [];
         const walk = el => el.getChildren().forEach(c => c.getName() === 'LawNameListInfo' ? infos.push(c) : walk(c));
         walk(root);
+        // 同じ日・同じ法律はまとめて1件にする
+        const byLaw = {};
         infos.forEach(i => {
           const g = n => { const e = kid_(i, n); return e ? e.getText().trim() : ''; };
-          const law = g('LawName'), amend = g('AmendName'), enf = g('EnforcementDate');
+          const law = g('LawName');
           if (!law) return;
-          const lawId = g('LawId');
+          const o = byLaw[law] = byLaw[law] || { law: law, id: g('LawId'), url: g('LawUrl'), amends: new Set(), enfs: new Set() };
+          if (g('AmendName')) o.amends.add(g('AmendName'));
+          const enf = g('EnforcementDate');
+          if (/^\d{8}$/.test(enf)) o.enfs.add(enf.slice(0, 4) + '/' + enf.slice(4, 6) + '/' + enf.slice(6, 8));
+        });
+        Object.values(byLaw).forEach(o => {
+          const enfs = [...o.enfs].sort();
+          const amends = [...o.amends];
+          const enfTxt = enfs.length ? '施行 ' + enfs[0] + (enfs.length > 1 ? ' ほか' + (enfs.length - 1) + '件' : '') : '';
+          const amTxt = amends.length === 1 ? amends[0] : amends.length > 1 ? '改正' + amends.length + '件' : '';
           out.push({
-            title: '【法令更新】' + law + (amend ? '（' + amend + '）' : '') + (enf ? ' 施行:' + enf : ''),
-            url: g('LawUrl') || ('https://laws.e-gov.go.jp/law/' + lawId),
+            title: '【法令改正】' + o.law + (amTxt || enfTxt ? '（' + [amTxt, enfTxt].filter(Boolean).join('・') + '）' : ''),
+            url: o.url || ('https://laws.e-gov.go.jp/law/' + o.id),
             date: fmt_(d, 'yyyy/MM/dd'),
-            extra: amend,
+            ctext: o.law,          // 分類は法律名だけで判定
+            kind: '法令改正',
           });
         });
       } catch (e) { /* その日のデータなし等 */ }
@@ -299,6 +312,7 @@ function getData_() {
     src: r[3], title: r[4], url: r[5],
     cats: String(r[6]).split('|').filter(Boolean),
     read: r[7] === true, star: r[8] === true,
+    kind: r[9] || (/^【法令/.test(String(r[4])) ? '法令改正' : 'お知らせ'),
   }));
   return {
     cats: loadCats_().map(c => c.path),
@@ -325,4 +339,20 @@ function readAll_(ids) {
   idCol.forEach((r, i) => { if (set.has(String(r[0]))) rd[i][0] = true; });
   s.getRange(2, 8, n, 1).setValues(rd);
   return { ok: true };
+}
+
+/**
+ * 改修後に1回だけ実行：これまでの e-Gov 記事を消し、まとめ表示で取り直す（LINE通知なし）
+ */
+function resetEgov() {
+  const s = sh_(SH.ITEMS);
+  if (s.getRange(1, 10).getValue() !== '種別') s.getRange(1, 10).setValue('種別').setFontWeight('bold');
+  const n = s.getLastRow() - 1;
+  if (n > 0) {
+    const keep = s.getRange(2, 1, n, ITEM_HEAD.length).getValues().filter(r => !/^【法令/.test(String(r[4])));
+    s.getRange(2, 1, n, ITEM_HEAD.length).clearContent();
+    if (keep.length) s.getRange(2, 1, keep.length, ITEM_HEAD.length).setValues(keep);
+  }
+  PropertiesService.getScriptProperties().deleteProperty('EGOV_LAST');
+  return collectAll('silent');
 }

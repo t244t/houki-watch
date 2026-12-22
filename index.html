@@ -51,6 +51,10 @@
   <span class="chip on" data-f="unread">未読</span>
   <span class="chip" data-f="all">すべて</span>
   <span class="chip" data-f="star">★ 保存</span>
+  <span style="width:1px;background:var(--line);margin:0 2px"></span>
+  <span class="chip on" data-k="">全種別</span>
+  <span class="chip" data-k="法令改正">法令改正</span>
+  <span class="chip" data-k="お知らせ">お知らせ</span>
 </div>
 <div id="tree"></div>
 <div id="crumb"></div>
@@ -63,6 +67,7 @@ const GAS_URL = 'https://script.google.com/macros/s/AKfycbyE6HDU8e8VnlZ6itgBi4q5
 let DATA = { cats: [], items: [] };
 let sel = '';            // 選択中の分類パス（''=全部）
 let filter = 'unread';
+let kind = '';
 const open = new Set(JSON.parse(localStorage.getItem('hw_open') || '[]'));
 
 const $ = s => document.querySelector(s);
@@ -108,9 +113,11 @@ function visibleItems(p) {
   return DATA.items.filter(i =>
     i.cats.some(c => under(c, p)) &&
     (filter === 'all' || (filter === 'unread' ? !i.read : i.star)) &&
+    (!kind || i.kind === kind) &&
     (!q || (i.title + i.src).indexOf(q) >= 0));
 }
-function unreadCount(p) { return DATA.items.filter(i => !i.read && i.cats.some(c => under(c, p))).length; }
+const inKind = i => !kind || i.kind === kind;
+function unreadCount(p) { return DATA.items.filter(i => inKind(i) && !i.read && i.cats.some(c => under(c, p))).length; }
 
 function render() {
   // ツリー
@@ -120,7 +127,7 @@ function render() {
     Object.values(n.kids).forEach(k => {
       const hasKids = Object.keys(k.kids).length > 0;
       const u = unreadCount(k.path);
-      const total = DATA.items.filter(i => i.cats.some(c => under(c, k.path))).length;
+      const total = DATA.items.filter(i => inKind(i) && i.cats.some(c => under(c, k.path))).length;
       html += `<div class="node ${sel === k.path ? 'sel' : ''}" style="padding-left:${12 + depth * 18}px" data-p="${esc(k.path)}">
         <span class="tog" data-t="${esc(k.path)}">${hasKids ? (open.has(k.path) ? '▼' : '▶') : (depth ? '∟' : '・')}</span>
         <span>${esc(k.name)}</span>
@@ -128,8 +135,9 @@ function render() {
       if (hasKids && open.has(k.path)) draw(k, depth + 1);
     });
   };
-  const allU = DATA.items.filter(i => !i.read).length;
-  html = `<div class="node ${sel === '' ? 'sel' : ''}" data-p=""><span class="tog">◎</span><span>すべての分類</span><span class="cnt">${DATA.items.length}${allU ? '<b>' + allU + '</b>' : ''}</span></div>`;
+  const allU = DATA.items.filter(i => inKind(i) && !i.read).length;
+  const allN = DATA.items.filter(inKind).length;
+  html = `<div class="node ${sel === '' ? 'sel' : ''}" data-p=""><span class="tog">◎</span><span>すべての分類</span><span class="cnt">${allN}${allU ? '<b>' + allU + '</b>' : ''}</span></div>`;
   draw(tree, 0);
   $('#tree').innerHTML = html;
 
@@ -141,7 +149,7 @@ function render() {
   // 記事
   $('#list').innerHTML = list.length ? list.map(i => `
     <div class="item ${i.read ? 'read' : ''}" data-id="${i.id}">
-      <div class="cats">${i.cats.map(c => `<span>${esc(c.replace(/>/g, ' › '))}</span>`).join('')}</div>
+      <div class="cats"><span style="background:${i.kind === '法令改正' ? '#fdecea;color:#b03a2e' : '#eef3fb;color:#2c5aa0'}">${esc(i.kind)}</span>${i.cats.map(c => `<span>${esc(c.replace(/>/g, ' › '))}</span>`).join('')}</div>
       <a href="${esc(i.url)}" target="_blank" rel="noopener" data-open="${i.id}">${esc(i.title)}</a>
       <div class="meta">
         <span>${esc(i.date)}</span><span>${esc(i.src)}</span>
@@ -181,8 +189,11 @@ document.addEventListener('click', e => {
     return;
   }
   if (t.classList.contains('chip')) {
-    document.querySelectorAll('.chip').forEach(c => c.classList.remove('on'));
-    t.classList.add('on'); filter = t.dataset.f; render();
+    const grp = t.dataset.f !== undefined ? '[data-f]' : '[data-k]';
+    document.querySelectorAll('.chip' + grp).forEach(c => c.classList.remove('on'));
+    t.classList.add('on');
+    if (t.dataset.f !== undefined) filter = t.dataset.f; else kind = t.dataset.k;
+    render();
   }
 });
 
