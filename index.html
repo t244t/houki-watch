@@ -36,6 +36,49 @@
   .meta .rd{font-size:12px;border:1px solid var(--line);border-radius:6px;padding:3px 7px}
   .st{color:#ccc}.st.on{color:var(--star)}
   .empty{text-align:center;color:var(--sub);padding:40px 0}
+  .ex{font-size:12px;border:1px solid var(--acc);color:var(--acc);background:#fff;border-radius:6px;padding:3px 8px;font-weight:bold}
+  /* 解説シート */
+  #sheet{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;z-index:20}
+  #sheet .pane{position:absolute;left:0;right:0;bottom:0;top:6vh;background:var(--bg);border-radius:16px 16px 0 0;overflow-y:auto;padding:0 0 40px}
+  #sheet .top{position:sticky;top:0;background:var(--acc);color:#fff;padding:10px 14px;display:flex;align-items:center;gap:8px;border-radius:16px 16px 0 0;z-index:2}
+  #sheet .top b{flex:1;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #sheet .top button{background:#fff;color:var(--acc);border:0;border-radius:8px;padding:6px 10px;font-weight:bold}
+  .x-body{padding:12px 14px;max-width:760px;margin:0 auto}
+  .x-hero{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;text-align:center}
+  .x-hero .ic{font-size:52px;line-height:1.1}
+  .x-hero h2{font-size:19px;margin:8px 0 6px;line-height:1.4}
+  .x-hero p{margin:0;color:#444;line-height:1.6;text-align:left}
+  .x-imp{display:inline-flex;align-items:center;gap:6px;margin-top:10px;padding:6px 12px;border-radius:999px;font-weight:bold;font-size:13px}
+  .lv-高{background:#fdecea;color:#b03a2e}.lv-中{background:#fff4d6;color:#8a6100}.lv-低{background:#e8f1ec;color:#2f6b4f}.lv-なし{background:#eee;color:#666}
+  .x-sec{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-top:10px}
+  .x-sec h3{margin:0 0 10px;font-size:15px;display:flex;align-items:center;gap:6px}
+  .x-who{display:flex;flex-wrap:wrap;gap:6px}
+  .x-who span{background:#eef3fb;color:#2c5aa0;border-radius:999px;padding:5px 10px;font-size:13px}
+  .x-pts{counter-reset:p;list-style:none;margin:0;padding:0}
+  .x-pts li{counter-increment:p;display:flex;gap:10px;padding:7px 0;border-top:1px dashed var(--line);line-height:1.5}
+  .x-pts li:first-child{border-top:0}
+  .x-pts li::before{content:counter(p);flex:0 0 24px;height:24px;border-radius:50%;background:var(--acc);color:#fff;font-size:13px;display:flex;align-items:center;justify-content:center;font-weight:bold}
+  .x-tbl{width:100%;border-collapse:collapse;font-size:13px}
+  .x-tbl th,.x-tbl td{border:1px solid var(--line);padding:7px;vertical-align:top;line-height:1.45}
+  .x-tbl thead th{background:#f3f1ea}
+  .x-tbl td.b{background:#faf7f7;color:#666}.x-tbl td.a{background:#f2f8f4;font-weight:600}
+  .x-tl{position:relative;margin-left:8px;padding-left:18px;border-left:3px solid var(--acc2)}
+  .x-tl div{position:relative;padding:4px 0 12px}
+  .x-tl div::before{content:'';position:absolute;left:-26px;top:7px;width:13px;height:13px;border-radius:50%;background:var(--acc);border:2px solid #fff;box-shadow:0 0 0 2px var(--acc)}
+  .x-tl b{display:block;color:var(--acc);font-size:13px}
+  .x-flow{display:flex;flex-direction:column;align-items:stretch}
+  .x-flow .st{background:var(--acc2);border:2px solid var(--acc);border-radius:10px;padding:8px 10px}
+  .x-flow .st b{display:block;color:var(--acc)}
+  .x-flow .st small{color:#444;line-height:1.45}
+  .x-flow .ar{text-align:center;color:var(--acc);font-size:18px;line-height:1.2}
+  .x-todo label{display:flex;gap:8px;padding:6px 0;line-height:1.5}
+  .x-todo input{width:18px;height:18px;margin-top:2px;accent-color:var(--acc)}
+  .x-terms dt{font-weight:bold;color:var(--acc);margin-top:6px}.x-terms dd{margin:2px 0 0 0;color:#444;line-height:1.5}
+  .x-warn{background:#fff8e6;border:1px solid #f0d58c;border-radius:12px;padding:10px 12px;margin-top:10px;font-size:13px;line-height:1.6}
+  .x-foot{display:flex;gap:8px;margin-top:12px}
+  .x-foot a,.x-foot button{flex:1;text-align:center;border:1px solid var(--acc);border-radius:10px;padding:10px;font-weight:bold;font-size:14px;text-decoration:none;color:var(--acc);background:#fff}
+  .spin{width:42px;height:42px;border:4px solid var(--acc2);border-top-color:var(--acc);border-radius:50%;animation:sp 1s linear infinite;margin:50px auto 14px}
+  @keyframes sp{to{transform:rotate(360deg)}}
   #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#333;color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;display:none}
 </style>
 </head>
@@ -60,6 +103,7 @@
 <div id="crumb"></div>
 <div id="list"><div class="empty">読み込み中…</div></div>
 <div id="toast"></div>
+<div id="sheet"><div class="pane"><div class="top"><span>📖</span><b id="sheetTitle">解説</b><button id="sheetClose">閉じる</button></div><div class="x-body" id="sheetBody"></div></div></div>
 
 <script>
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbyE6HDU8e8VnlZ6itgBi4q5YEI-EVHC29dmbQ-Bri6Gio5zfol9I2fc2c4A0dAjv0hX5Q/exec';
@@ -154,6 +198,7 @@ function render() {
       <div class="meta">
         <span>${esc(i.date)}</span><span>${esc(i.src)}</span>
         <span style="margin-left:auto"></span>
+        <button class="ex" data-ex="${i.id}">📖 解説</button>
         <button class="rd" data-rd="${i.id}">${i.read ? '未読に戻す' : '既読'}</button>
         <button class="st ${i.star ? 'on' : ''}" data-st="${i.id}">★</button>
       </div>
@@ -168,8 +213,59 @@ function setFlag(id, col, v) {
   api({ action: 'mark', id, col, v: v ? '1' : '0' }).catch(() => toast('保存に失敗しました'));
 }
 
+/* ===== AI解説 ===== */
+const arr = v => Array.isArray(v) ? v.filter(x => x && (typeof x !== 'object' || Object.values(x).some(Boolean))) : [];
+const lvIcon = { '高': '🔴', '中': '🟡', '低': '🟢', 'なし': '⚪' };
+
+async function openExplain(id, force) {
+  const it = DATA.items.find(x => x.id === id);
+  $('#sheetTitle').textContent = it.title;
+  $('#sheetBody').innerHTML = '<div class="spin"></div><div class="empty" style="padding:0">AIが図解を作成中…（20秒ほど）</div>';
+  $('#sheet').style.display = 'block';
+  document.body.style.overflow = 'hidden';
+  try {
+    const r = await api({ action: 'explain', id, force: force ? '1' : '0' });
+    if (r.error) throw new Error(r.error);
+    $('#sheetBody').innerHTML = drawExplain(r.data, it);
+  } catch (e) {
+    $('#sheetBody').innerHTML = '<div class="empty">解説を作れませんでした<br>' + esc(e.message) + '</div>' +
+      `<div class="x-foot"><a href="${esc(it.url)}" target="_blank" rel="noopener">原文を開く</a><button data-re="${id}">もう一度</button></div>`;
+  }
+}
+
+function drawExplain(d, it) {
+  const lv = (d.impact && d.impact.level) || 'なし';
+  let h = `<div class="x-hero"><div class="ic">${esc(d.icon || '📄')}</div><h2>${esc(d.headline || it.title)}</h2>
+    <p>${esc(d.summary || '')}</p>
+    <div class="x-imp lv-${esc(lv)}">${lvIcon[lv] || '⚪'} うちへの影響：${esc(lv)}</div>
+    ${d.impact && d.impact.reason ? `<p style="margin-top:6px;font-size:13px;color:#666;text-align:center">${esc(d.impact.reason)}</p>` : ''}</div>`;
+  const who = arr(d.who);
+  if (who.length) h += `<div class="x-sec"><h3>👥 だれに関係？</h3><div class="x-who">${who.map(w => `<span>${esc(w)}</span>`).join('')}</div></div>`;
+  const pts = arr(d.points);
+  if (pts.length) h += `<div class="x-sec"><h3>💡 ポイント</h3><ol class="x-pts">${pts.map(p => `<li>${esc(p)}</li>`).join('')}</ol></div>`;
+  const cmp = arr(d.compare);
+  if (cmp.length) h += `<div class="x-sec"><h3>🔁 何が変わる？</h3><table class="x-tbl"><thead><tr><th>項目</th><th>変更前</th><th>変更後</th></tr></thead><tbody>${
+    cmp.map(c => `<tr><th>${esc(c.item || '')}</th><td class="b">${esc(c.before || '－')}</td><td class="a">${esc(c.after || '－')}</td></tr>`).join('')}</tbody></table></div>`;
+  const tl = arr(d.timeline).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  if (tl.length) h += `<div class="x-sec"><h3>📅 いつから？</h3><div class="x-tl">${tl.map(t => `<div><b>${esc(t.date || '')}</b>${esc(t.event || '')}</div>`).join('')}</div></div>`;
+  const steps = d.flow ? arr(d.flow.steps) : [];
+  if (steps.length) h += `<div class="x-sec"><h3>🧭 ${esc(d.flow.title || '流れ')}</h3><div class="x-flow">${
+    steps.map((s, i) => (i ? '<div class="ar">▼</div>' : '') + `<div class="st"><b>${i + 1}. ${esc(s.label || '')}</b><small>${esc(s.detail || '')}</small></div>`).join('')}</div></div>`;
+  const todo = arr(d.todo);
+  if (todo.length) h += `<div class="x-sec x-todo"><h3>✅ やること・確認すること</h3>${todo.map(t => `<label><input type="checkbox"><span>${esc(t)}</span></label>`).join('')}</div>`;
+  const terms = arr(d.terms);
+  if (terms.length) h += `<div class="x-sec"><h3>📘 用語</h3><dl class="x-terms">${terms.map(t => `<dt>${esc(t.word || '')}</dt><dd>${esc(t.meaning || '')}</dd>`).join('')}</dl></div>`;
+  h += `<div class="x-warn">⚠️ AIによる要約です。正確な内容は必ず原文で確認してください。${d.hasBody ? '' : '<br>原文を読み込めなかったため、タイトルからの解説です。'}${d.caution ? '<br>' + esc(d.caution) : ''}</div>`;
+  h += `<div class="x-foot"><a href="${esc(it.url)}" target="_blank" rel="noopener">原文を開く</a><button data-re="${it.id}">作り直す</button></div>`;
+  return h;
+}
+function closeSheet() { $('#sheet').style.display = 'none'; document.body.style.overflow = ''; }
+
 document.addEventListener('click', e => {
   const t = e.target;
+  if (t.id === 'sheetClose' || t.id === 'sheet') { closeSheet(); return; }
+  if (t.dataset.ex) { openExplain(t.dataset.ex, false); return; }
+  if (t.dataset.re) { openExplain(t.dataset.re, true); return; }
   if (t.dataset.t !== undefined && t.dataset.t) {       // ▶ 開閉
     const p = t.dataset.t;
     open.has(p) ? open.delete(p) : open.add(p);

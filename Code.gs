@@ -3,10 +3,14 @@
  * GAS（コンテナバインド）＋スプレッドシート
  *
  * 初回：関数 setup を1回実行 → シート作成＋毎朝7時の自動収集トリガー設定
+ *   （何度実行しても安全。足りないシート・分類だけ追加する）
+ *
+ * AI解説を使うには、スクリプトプロパティに GEMINI_API_KEY を設定。
+ *   任意：GEMINI_MODEL（既定 gemini-2.5-flash）、USER_PROFILE（自分の事業の説明）
  */
 const SPREADSHEET_ID = '';
 const TZ = 'Asia/Tokyo';
-const SH = { ITEMS: '記事', CATS: '分類', SRC: '情報源', SEEN: '取得済' };
+const SH = { ITEMS: '記事', CATS: '分類', SRC: '情報源', SEEN: '取得済', EXP: '解説' };
 const ITEM_HEAD = ['ID', '取得日時', '公開日', '情報源', 'タイトル', 'URL', '分類', '既読', '★', '種別'];
 const KEEP_ITEMS = 3000;   // 記事シートに残す最大件数
 const KEEP_SEEN = 8000;    // 取得済IDの最大保持数
@@ -19,6 +23,29 @@ function sh_(name) { return ss_().getSheetByName(name); }
 function fmt_(d, f) { return Utilities.formatDate(d, TZ, f || 'yyyy/MM/dd HH:mm'); }
 
 /* ================= 初期設定 ================= */
+const DEFAULT_CATS = [
+  ['税金', '', '', '税制,税法,国税'],
+  ['税金', '所得税', '', '所得税,確定申告,源泉,年末調整,基礎控除'],
+  ['税金', '消費税', '', '消費税,インボイス,適格請求書'],
+  ['税金', '相続・贈与', '', '相続税,贈与税,路線価'],
+  ['税金', '法人税', '', '法人税'],
+  ['税金', '地方税', '', '地方税,住民税,固定資産税,事業税'],
+  ['労務', '', '', '労働,雇用,賃金'],
+  ['労務', '年金', '', '年金'],
+  ['労務', '社会保険', '', '健康保険,社会保険,雇用保険,労災'],
+  ['労務', '労働基準', '', '労働基準,最低賃金,労働時間,ハラスメント,育児休業,介護休業'],
+  ['福祉', '', '', '福祉'],
+  ['福祉', '障害福祉', '', '障害者,障害福祉,就労継続支援,就労支援,総合支援法,報酬改定'],
+  ['福祉', '衛生', '', '食品衛生,衛生管理,HACCP,感染症,食中毒'],
+  ['農業', '', '', '農業,農林,営農'],
+  ['農業', '農地法', '', '農地法,農地'],
+  ['農業', '農地法', '3条', '農地法第三条,3条許可,三条許可,権利移動,下限面積'],
+  ['農業', '農地法', '5条', '農地法第五条,5条許可,五条許可,農地転用,転用'],
+  ['農業', '農薬・肥料', '', '農薬,肥料'],
+  ['農業', '米・需給', '', '米穀,主食用米,備蓄米,水田'],
+  ['農業', '補助金・支援', '', '補助金,交付金,直接支払'],
+];
+
 function setup() {
   const ss = ss_();
   const make = (name, head, rows) => {
@@ -39,27 +66,13 @@ function setup() {
     ['国税庁 新着情報', 'HTML', 'https://www.nta.go.jp/information/news/index.htm', '', true],
     ['農林水産省 報道発表', 'HTML', 'https://www.maff.go.jp/j/press/index.html', '/j/press/', true],
   ]);
-  make(SH.CATS, ['大分類', '中分類', '小分類', 'キーワード(読点・カンマ区切り)'], [
-    ['税金', '', '', '税制,税法,国税'],
-    ['税金', '所得税', '', '所得税,確定申告,源泉,年末調整,基礎控除'],
-    ['税金', '消費税', '', '消費税,インボイス,適格請求書'],
-    ['税金', '相続・贈与', '', '相続税,贈与税,路線価'],
-    ['税金', '法人税', '', '法人税'],
-    ['労務', '', '', '労働,雇用,賃金'],
-    ['労務', '年金', '', '年金'],
-    ['労務', '社会保険', '', '健康保険,社会保険,雇用保険,労災'],
-    ['労務', '労働基準', '', '労働基準,最低賃金,労働時間,ハラスメント,育児休業,介護休業'],
-    ['福祉', '', '', '福祉'],
-    ['福祉', '障害福祉', '', '障害者,障害福祉,就労継続支援,就労支援,総合支援法,報酬改定'],
-    ['福祉', '衛生', '', '食品衛生,衛生管理,HACCP,感染症,食中毒'],
-    ['農業', '', '', '農業,農林,営農'],
-    ['農業', '農地法', '', '農地法,農地'],
-    ['農業', '農地法', '3条', '農地法第三条,3条許可,三条許可,権利移動,下限面積'],
-    ['農業', '農地法', '5条', '農地法第五条,5条許可,五条許可,農地転用,転用'],
-    ['農業', '農薬・肥料', '', '農薬,肥料'],
-    ['農業', '米・需給', '', '米穀,主食用米,備蓄米,水田'],
-    ['農業', '補助金・支援', '', '補助金,交付金,直接支払'],
-  ]);
+  const catSh = make(SH.CATS, ['大分類', '中分類', '小分類', 'キーワード(読点・カンマ区切り)'], DEFAULT_CATS);
+  // 既存シートに無い既定分類だけ追記
+  const have = new Set(catSh.getDataRange().getValues().slice(1).map(r => [r[0], r[1], r[2]].join('>')));
+  const add = DEFAULT_CATS.filter(r => !have.has([r[0], r[1], r[2]].join('>')));
+  if (add.length) catSh.getRange(catSh.getLastRow() + 1, 1, add.length, 4).setValues(add);
+  make(SH.EXP, ['ID', '作成日時', 'JSON'], []);
+  reclassify();
   ScriptApp.getProjectTriggers()
     .filter(t => t.getHandlerFunction() === 'collectAll')
     .forEach(t => ScriptApp.deleteTrigger(t));
@@ -81,6 +94,21 @@ function classify_(text, cats) {
   const hit = cats.filter(c => c.kws.some(k => t.indexOf(k) >= 0)).map(c => c.path);
   const uniq = [...new Set(hit)];
   return uniq.filter(p => !uniq.some(q => q !== p && q.indexOf(p + '>') === 0));
+}
+
+/** 分類シートを変えたあと、保存済みの記事を振り分け直す */
+function reclassify() {
+  const s = sh_(SH.ITEMS), n = s.getLastRow() - 1;
+  if (n < 1) return;
+  const cats = loadCats_();
+  const v = s.getRange(2, 5, n, 3).getValues();       // タイトル, URL, 分類
+  const out = v.map(r => {
+    const t = String(r[0]);
+    const law = t.match(/^【法令[^】]*】([^（]+)/);   // 法令改正は法律名だけで判定
+    const c = classify_(law ? law[1] : t, cats);
+    return [c.length ? c.join('|') : r[2]];
+  });
+  s.getRange(2, 7, n, 1).setValues(out);
 }
 
 /* ================= 収集 ================= */
@@ -295,6 +323,7 @@ function doGet(e) {
       case 'mark': out = mark_(p.id, p.col, p.v === '1'); break;
       case 'readAll': out = readAll_(p.ids); break;
       case 'run': out = collectAll(); break;
+      case 'explain': out = explain_(p.id, p.force === '1'); break;
       default: out = { ok: true, msg: '法令ウォッチ API' };
     }
   } catch (err) {
@@ -355,4 +384,97 @@ function resetEgov() {
   }
   PropertiesService.getScriptProperties().deleteProperty('EGOV_LAST');
   return collectAll('silent');
+}
+
+/* ================= AI解説（Gemini） ================= */
+const DEFAULT_PROFILE = '福岡県糸島市で多品目の農業（7圃場・18品目）を営み、農産物直売所や商業施設で直売している。' +
+  '従業員を雇用しており、就労継続支援B型事業所の開設も予定している。';
+
+function explain_(id, force) {
+  const ss = ss_();
+  let ex = ss.getSheetByName(SH.EXP);
+  if (!ex) { ex = ss.insertSheet(SH.EXP); ex.appendRow(['ID', '作成日時', 'JSON']); }
+  const hit = ex.getRange('A:A').createTextFinder(String(id)).matchEntireCell(true).findNext();
+  if (hit && !force) return { ok: true, cached: true, data: JSON.parse(ex.getRange(hit.getRow(), 3).getValue()) };
+
+  const s = sh_(SH.ITEMS);
+  const f = s.getRange('A:A').createTextFinder(String(id)).matchEntireCell(true).findNext();
+  if (!f) return { error: '記事が見つかりません' };
+  const r = s.getRange(f.getRow(), 1, 1, ITEM_HEAD.length).getValues()[0];
+  const title = r[4], url = r[5], cats = String(r[6]).replace(/\|/g, ' / '), date = r[2], src = r[3];
+
+  // 原文テキスト（取れなければタイトルのみで解説）
+  let body = '';
+  if (!/\.pdf(\?|$)/i.test(url)) {
+    try {
+      body = getText_(url).replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<nav[\s\S]*?<\/nav>|<header[\s\S]*?<\/header>|<footer[\s\S]*?<\/footer>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim().slice(0, 14000);
+    } catch (e) { body = ''; }
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('GEMINI_API_KEY');
+  if (!key) return { error: 'スクリプトプロパティに GEMINI_API_KEY を設定してください' };
+  const model = props.getProperty('GEMINI_MODEL') || 'gemini-2.5-flash';
+  const profile = props.getProperty('USER_PROFILE') || DEFAULT_PROFILE;
+
+  const prompt = [
+    'あなたは法律・行政情報を、専門家でない事業者にわかりやすく図解する解説者です。',
+    '次の情報を読み、指定のJSONだけを出力してください。',
+    '',
+    '# ルール',
+    '- 根拠は「原文テキスト」と「タイトル」だけ。書かれていないことを事実として書かない。',
+    '- 原文が少ない・取得できない場合は、タイトルから言える範囲にとどめ、推測した文には末尾に「（推測）」と付ける。',
+    '- やさしい日本語。1項目は短く（40字以内目安）。専門用語は terms で説明。',
+    '- 該当しない項目は空配列 [] または空文字にする。無理に埋めない。',
+    '- 日付は yyyy/MM/dd。',
+    '',
+    '# 読み手の事業',
+    profile,
+    '',
+    '# 出力JSONの形',
+    JSON.stringify({
+      icon: 'テーマを表す絵文字1つ',
+      headline: '一言でいうと（30字以内）',
+      summary: '概要（120字以内）',
+      impact: { level: '高|中|低|なし のどれか（読み手の事業への影響）', reason: '理由（60字以内）' },
+      who: ['影響を受ける人・事業者（各15字以内、最大4つ）'],
+      points: ['大事なポイント（最大4つ）'],
+      compare: [{ item: '比べる項目', before: '変更前', after: '変更後' }],
+      timeline: [{ date: 'yyyy/MM/dd', event: '何が起きるか' }],
+      flow: { title: '手続き・仕組みの流れの名前', steps: [{ label: 'ステップ名（10字以内）', detail: '説明（30字以内）' }] },
+      todo: ['読み手がやること・確認すること（最大4つ）'],
+      terms: [{ word: '用語', meaning: '意味（40字以内）' }],
+      caution: '注意点・情報の不確かな点（60字以内）',
+    }),
+    '',
+    '# 記事',
+    'タイトル：' + title,
+    '分類：' + cats,
+    '情報源：' + src + '（' + date + '）',
+    'URL：' + url,
+    '',
+    '# 原文テキスト',
+    body || '（取得できませんでした）',
+  ].join('\n');
+
+  const res = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent?key=' + key, {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    payload: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.3, responseMimeType: 'application/json' },
+    }),
+  });
+  if (res.getResponseCode() !== 200) return { error: 'Gemini エラー ' + res.getResponseCode() + '：' + res.getContentText().slice(0, 200) };
+  const j = JSON.parse(res.getContentText());
+  const txt = (((j.candidates || [])[0] || {}).content || {}).parts ? j.candidates[0].content.parts.map(p => p.text || '').join('') : '';
+  let data;
+  try { data = JSON.parse(txt.replace(/^```(json)?|```$/g, '').trim()); }
+  catch (e) { return { error: '解説の形式が読めませんでした。もう一度お試しください' }; }
+  data.hasBody = !!body;
+
+  const json = JSON.stringify(data);
+  if (hit) ex.getRange(hit.getRow(), 2, 1, 2).setValues([[fmt_(new Date()), json]]);
+  else ex.appendRow([String(id), fmt_(new Date()), json]);
+  return { ok: true, cached: false, data: data };
 }
