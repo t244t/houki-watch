@@ -84,6 +84,11 @@
   .x-foot a,.x-foot button{flex:1;text-align:center;border:1px solid var(--acc);border-radius:10px;padding:10px;font-weight:bold;font-size:14px;text-decoration:none;color:var(--acc);background:#fff}
   .spin{width:42px;height:42px;border:4px solid var(--acc2);border-top-color:var(--acc);border-radius:50%;animation:sp 1s linear infinite;margin:50px auto 14px}
   @keyframes sp{to{transform:rotate(360deg)}}
+  #health .w{background:#fff4d6;border-bottom:1px solid #f0d58c;padding:8px 12px;font-size:13px;line-height:1.5;color:#7a5600}
+  #health details{background:#fff;border-bottom:1px solid var(--line);padding:6px 12px;font-size:12px;color:var(--sub)}
+  #health summary{cursor:pointer}
+  #health table{width:100%;border-collapse:collapse;margin-top:6px}
+  #health td{padding:4px 2px;border-top:1px solid var(--line)}
   #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#333;color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;display:none}
 </style>
 </head>
@@ -104,6 +109,7 @@
   <span class="chip" data-k="法令改正">法令改正</span>
   <span class="chip" data-k="お知らせ">お知らせ</span>
 </div>
+<div id="health"></div>
 <div id="tree"></div>
 <div id="crumb"></div>
 <div id="list"><div class="empty">読み込み中…</div></div>
@@ -169,7 +175,20 @@ function visibleItems(p) {
 const inKind = i => !kind || i.kind === kind;
 function unreadCount(p) { return DATA.items.filter(i => inKind(i) && !i.read && i.cats.some(c => under(c, p))).length; }
 
+function drawHealth() {
+  const st = DATA.status || {};
+  const names = Object.keys(st);
+  if (!names.length) { $('#health').innerHTML = ''; return; }
+  const bad = names.filter(n => st[n].fail >= 2);
+  $('#health').innerHTML =
+    (bad.length ? `<div class="w">⚠️ 取得できていない情報源：${bad.map(n => `<b>${esc(n)}</b>（${st[n].fail}回連続・${esc(st[n].err || '')}）`).join('、')}</div>` : '') +
+    `<details><summary>情報源の状態（${names.length - bad.length}/${names.length} 正常）</summary><table>${
+      names.map(n => `<tr><td>${st[n].fail ? (st[n].fail >= 2 ? '🔴' : '🟡') : '🟢'} ${esc(n)}</td><td style="text-align:right">${st[n].got}件</td><td style="text-align:right">${esc((st[n].ok || '－').slice(5))}</td></tr>`).join('')
+    }</table><div style="margin-top:4px">件数＝一覧から読めたリンク数／右端＝最後に成功した日時</div></details>`;
+}
+
 function render() {
+  drawHealth();
   // ツリー
   const tree = buildTree();
   let html = '';

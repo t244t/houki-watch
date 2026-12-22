@@ -23,6 +23,16 @@ function sh_(name) { return ss_().getSheetByName(name); }
 function fmt_(d, f) { return Utilities.formatDate(d, TZ, f || 'yyyy/MM/dd HH:mm'); }
 
 /* ================= 初期設定 ================= */
+const DEFAULT_SRCS = [
+  ['e-Gov 法令の更新', 'EGOV', '', '', true],
+  ['厚生労働省 新着情報', 'RSS', 'https://www.mhlw.go.jp/stf/news.rdf', '', true],
+  ['国税庁 新着情報', 'HTML', 'https://www.nta.go.jp/information/news/index.htm', '', true],
+  ['農林水産省 報道発表', 'HTML', 'https://www.maff.go.jp/j/press/index.html', '/j/press/', true],
+  ['九州農政局 報道発表', 'HTML', 'https://www.maff.go.jp/kyusyu/press/index.html', '/kyusyu/press/', true],
+  ['福岡県 新着情報', 'HTML', 'https://www.pref.fukuoka.lg.jp/soshiki/list1-1.html', '', true],
+  ['糸島市 新着情報', 'RSS', 'https://www.city.itoshima.lg.jp/news.rss', '', true],
+];
+const FAIL_ALERT = 3;   // 何回続けて取れなかったら警告するか
 const DEFAULT_CATS = [
   ['税金', '', '', '税制,税法,国税'],
   ['税金', '所得税', '', '所得税,確定申告,源泉,年末調整,基礎控除'],
@@ -60,12 +70,11 @@ function setup() {
   };
   make(SH.ITEMS, ITEM_HEAD, []);
   make(SH.SEEN, ['ID', '日時'], []);
-  make(SH.SRC, ['名前', '種別(RSS/HTML/EGOV)', 'URL', 'URLに含む(HTMLのみ)', '有効'], [
-    ['e-Gov 法令の更新', 'EGOV', '', '', true],
-    ['厚生労働省 新着情報', 'RSS', 'https://www.mhlw.go.jp/stf/news.rdf', '', true],
-    ['国税庁 新着情報', 'HTML', 'https://www.nta.go.jp/information/news/index.htm', '', true],
-    ['農林水産省 報道発表', 'HTML', 'https://www.maff.go.jp/j/press/index.html', '/j/press/', true],
-  ]);
+  const srcSh = make(SH.SRC, ['名前', '種別(RSS/HTML/EGOV)', 'URL', 'URLに含む(HTMLのみ)', '有効'], DEFAULT_SRCS);
+  // 既存シートに無い既定の情報源だけ追記（URLで判定）
+  const haveSrc = new Set(srcSh.getDataRange().getValues().slice(1).map(r => r[0] + '|' + r[2]));
+  const addSrc = DEFAULT_SRCS.filter(r => !haveSrc.has(r[0] + '|' + r[2]));
+  if (addSrc.length) srcSh.getRange(srcSh.getLastRow() + 1, 1, addSrc.length, 5).setValues(addSrc);
   const catSh = make(SH.CATS, ['大分類', '中分類', '小分類', 'キーワード(読点・カンマ区切り)'], DEFAULT_CATS);
   // 既存シートに無い既定分類だけ追記
   const have = new Set(catSh.getDataRange().getValues().slice(1).map(r => [r[0], r[1], r[2]].join('>')));
@@ -77,6 +86,8 @@ function setup() {
     .filter(t => t.getHandlerFunction() === 'collectAll')
     .forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('collectAll').timeBased().everyDays(1).atHour(7).create();
+  // 追加した情報源の既存記事を、LINE通知なしで取り込んでおく
+  return collectAll('silent');
 }
 
 /* ================= 分類 ================= */
@@ -123,19 +134,32 @@ function collectAll(opt) {
     .filter(r => r[0] && (r[4] === true || String(r[4]).toUpperCase() === 'TRUE'));
 
   const now = new Date();
-  const newItems = [], newSeen = [], log = [];
+  const newItems = [], newSeen = [], log = [], alerts = [];
+  const status = JSON.parse(props.getProperty('SRC_STATUS') || '{}');
   srcs.forEach(r => {
     const [name, type, url, filter] = r;
-    let got = [];
+    const t = String(type).toUpperCase();
+    let got = [], err = '';
     try {
-      const t = String(type).toUpperCase();
       if (t === 'RSS') got = fetchRss_(url);
       else if (t === 'HTML') got = fetchHtml_(url, filter);
       else if (t === 'EGOV') got = fetchEgov_();
+      else throw new Error('種別が不明です（RSS/HTML/EGOV）');
       log.push(name + ': ' + got.length + '件');
     } catch (e) {
-      log.push(name + ': エラー ' + e.message);
+      err = e.message;
+      log.push(name + ': エラー ' + err);
     }
+    // 取得の健康チェック：エラー、または一覧が0件（e-Govは更新の無い日があるのでエラーのみ）
+    const bad = !!err || (t !== 'EGOV' && got.length === 0);
+    const st = status[name] || { fail: 0 };
+    st.fail = bad ? (st.fail || 0) + 1 : 0;
+    st.last = fmt_(now);
+    st.got = got.length;
+    st.err = err || (bad ? '0件（ページの形が変わった可能性）' : '');
+    if (!bad) st.ok = fmt_(now);
+    if (st.fail === FAIL_ALERT) alerts.push('・' + name + '：' + st.err + (st.ok ? '（最後に成功 ' + st.ok + '）' : ''));
+    status[name] = st;
     got.forEach(it => {
       const id = hash_(it.url + '|' + it.title);
       if (seen.has(id)) return;
@@ -156,7 +180,12 @@ function collectAll(opt) {
   trim_(SH.ITEMS, KEEP_ITEMS, true);
   trim_(SH.SEEN, KEEP_SEEN, false);
 
+  // 削除・無効化された情報源の状態は消す
+  Object.keys(status).forEach(k => { if (!srcs.some(r => r[0] === k)) delete status[k]; });
+  props.setProperty('SRC_STATUS', JSON.stringify(status));
   if (!firstRun && !silent && newItems.length) notifyLine_(newItems);
+  if (alerts.length) pushLine_('⚠️ 法令ウォッチ：情報が取れていない情報源があります（' + FAIL_ALERT + '回連続）\n' +
+    alerts.join('\n') + '\n「情報源」シートのURLを確認してください');
   props.setProperty('INIT_DONE', '1');
   props.setProperty('LAST_RUN', fmt_(now));
   console.log(log.join('\n'));
@@ -202,7 +231,7 @@ function fetchRss_(url) {
         link = c.getAttribute('about', XmlService.getNamespace('rdf', 'http://www.w3.org/1999/02/22-rdf-syntax-ns#')).getValue();
       }
       const dEl = kid_(c, 'date') || kid_(c, 'pubDate') || kid_(c, 'updated') || kid_(c, 'published');
-      const d = dEl ? new Date(dEl.getText()) : null;
+      const d = dEl ? new Date(dEl.getText().trim().replace(/\s*JST$/, ' +0900')) : null;
       if (title && link) out.push({ title: title, url: link, date: d && !isNaN(d) ? fmt_(d, 'yyyy/MM/dd') : '' });
     } else walk(c);
   });
@@ -306,6 +335,13 @@ function notifyLine_(items) {
   const app = p.getProperty('APP_URL') || '';
   const text = '📚 法令ウォッチ 新着' + items.length + '件\n' + lines.join('\n') +
     (items.length > 10 ? '\n…ほか' + (items.length - 10) + '件' : '') + (app ? '\n' + app : '');
+  pushLine_(text);
+}
+
+function pushLine_(text) {
+  const p = PropertiesService.getScriptProperties();
+  const token = p.getProperty('LINE_TOKEN'), to = p.getProperty('LINE_TO');
+  if (!token || !to) return;
   UrlFetchApp.fetch('https://api.line.me/v2/bot/message/push', {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { Authorization: 'Bearer ' + token },
@@ -347,6 +383,7 @@ function getData_() {
     cats: loadCats_().map(c => c.path),
     items: items,
     lastRun: PropertiesService.getScriptProperties().getProperty('LAST_RUN') || '',
+    status: JSON.parse(PropertiesService.getScriptProperties().getProperty('SRC_STATUS') || '{}'),
   };
 }
 
