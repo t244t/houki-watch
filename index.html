@@ -117,6 +117,7 @@ let DATA = { cats: [], items: [] };
 let sel = '';            // 選択中の分類パス（''=全部）
 let filter = 'unread';
 let kind = '';
+const keepNow = new Set();   // この画面で既読にした記事は、未読タブからすぐ消さない
 const open = new Set(JSON.parse(localStorage.getItem('hw_open') || '[]'));
 
 const $ = s => document.querySelector(s);
@@ -161,7 +162,7 @@ function visibleItems(p) {
   const q = $('#q').value.trim();
   return DATA.items.filter(i =>
     i.cats.some(c => under(c, p)) &&
-    (filter === 'all' || (filter === 'unread' ? !i.read : i.star)) &&
+    (filter === 'all' || (filter === 'unread' ? (!i.read || keepNow.has(i.id)) : i.star)) &&
     (!kind || i.kind === kind) &&
     (!q || (i.title + i.src).indexOf(q) >= 0));
 }
@@ -214,6 +215,7 @@ function setFlag(id, col, v) {
   const it = DATA.items.find(x => x.id === id);
   if (!it) return;
   it[col] = v;
+  if (col === 'read' && v) keepNow.add(id);
   render();
   api({ action: 'mark', id, col, v: v ? '1' : '0' }).catch(() => toast('保存に失敗しました'));
 }
@@ -283,13 +285,14 @@ document.addEventListener('click', e => {
     render(); return;
   }
   const node = t.closest('.node');
-  if (node) { sel = node.dataset.p; if (sel) open.add(sel); render(); window.scrollTo({ top: $('#crumb').offsetTop - 100, behavior: 'smooth' }); return; }
+  if (node) { keepNow.clear(); sel = node.dataset.p; if (sel) open.add(sel); render(); window.scrollTo({ top: $('#crumb').offsetTop - 100, behavior: 'smooth' }); return; }
   if (t.dataset.rd) { const it = DATA.items.find(x => x.id === t.dataset.rd); setFlag(t.dataset.rd, 'read', !it.read); return; }
   if (t.dataset.st) { const it = DATA.items.find(x => x.id === t.dataset.st); setFlag(t.dataset.st, 'star', !it.star); return; }
   if (t.dataset.open) { const it = DATA.items.find(x => x.id === t.dataset.open); if (!it.read) setTimeout(() => setFlag(it.id, 'read', true), 300); return; }
   if (t.id === 'allRead') {
     const ids = visibleItems(sel).filter(i => !i.read).map(i => i.id);
     ids.forEach(id => DATA.items.find(x => x.id === id).read = true);
+    keepNow.clear();   // 一括既読は、その場で片付ける
     render();
     api({ action: 'readAll', ids: ids.join(',') }).catch(() => toast('保存に失敗しました'));
     return;
@@ -299,6 +302,7 @@ document.addEventListener('click', e => {
     document.querySelectorAll('.chip' + grp).forEach(c => c.classList.remove('on'));
     t.classList.add('on');
     if (t.dataset.f !== undefined) filter = t.dataset.f; else kind = t.dataset.k;
+    keepNow.clear();
     render();
   }
 });
