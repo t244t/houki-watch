@@ -1,0 +1,54 @@
+# gas/ フォルダを変更して main に push すると、GAS に自動で反映＆デプロイ（URLは変わらない）
+name: GASへ自動デプロイ
+
+on:
+  push:
+    branches: [main]
+    paths: ['gas/**', '.github/workflows/deploy-gas.yml']
+  workflow_dispatch:   # Actions 画面から手動実行もできる
+
+env:
+  # Apps Script「プロジェクトの設定」のスクリプトID
+  SCRIPT_ID: ''
+  # ウェブアプリURL https://script.google.com/macros/s/<ここ>/exec
+  DEPLOYMENT_ID: 'AKfycbyE6HDU8e8VnlZ6itgBi4q5YEI-EVHC29dmbQ-Bri6Gio5zfol9I2fc2c4A0dAjv0hX5Q'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 設定の確認
+        id: check
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          if [ -z "$SCRIPT_ID" ] || [ -z "$CLASPRC_JSON" ]; then
+            echo "::warning::SCRIPT_ID または Secrets の CLASPRC_JSON が未設定のため、デプロイをスキップしました"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.ready == 'true'
+        with:
+          node-version: 20
+
+      - name: clasp の準備
+        if: steps.check.outputs.ready == 'true'
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          npm install -g @google/clasp@2.4.2
+          printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
+          printf '{"scriptId":"%s","rootDir":"gas"}' "$SCRIPT_ID" > .clasp.json
+
+      - name: コードを差し替え（clasp push）
+        if: steps.check.outputs.ready == 'true'
+        run: clasp push --force
+
+      - name: 今のデプロイを新バージョンに（clasp deploy）
+        if: steps.check.outputs.ready == 'true'
+        run: clasp deploy --deploymentId "$DEPLOYMENT_ID" --description "auto ${GITHUB_SHA::7} $(TZ=Asia/Tokyo date '+%Y/%m/%d %H:%M')"
