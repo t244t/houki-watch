@@ -463,7 +463,14 @@ function explain_(id, force) {
   // 原文テキスト＋ページ内のPDF資料（取れなければタイトルのみで解説）
   let body = '';
   let pdfs = [];
-  if (/\.pdf(\?|$)/i.test(url)) {
+  let lawDiff = null;
+  // 例：https://elaws.e-gov.go.jp/document?lawid=322AC0000000049_20270401_508AC0000000060
+  //     https://laws.e-gov.go.jp/law/322AC0000000049
+  const lawM = String(url).match(/(?:lawid=|e-gov\.go\.jp\/law\/)([0-9A-Za-z]+)((?:_\d{8}_[0-9A-Za-z]+)?)/);
+  if (lawM) {
+    // 法令改正：e-Gov 法令API v2 で改正前後の条文を取り出す
+    try { lawDiff = lawDiff_(lawM[1], date, lawM[2] ? lawM[1] + lawM[2] : ''); body = lawDiff.text; } catch (e) { body = ''; }
+  } else if (/\.pdf(\?|$)/i.test(url)) {
     pdfs = [{ url: url, name: 'この記事のPDF' }];
   } else {
     try {
@@ -506,6 +513,8 @@ function explain_(id, force) {
     '- 原文が少ない・取得できない場合は、タイトルから言える範囲にとどめ、推測した文には末尾に「（推測）」と付ける。',
     '- やさしい日本語。1項目は短く（40字以内目安）。専門用語は terms で説明。',
     '- 該当しない項目は空配列 [] または空文字にする。無理に埋めない。',
+    '- excerpts は「原文のここが大事」。原文（条文・本文・PDF）から重要な箇所を3〜5個選び、quote と before は一字一句そのまま抜き出す（言い換え・要約は禁止）。読み手の事業に関係が深い順に並べる。',
+    '- 条文の「〜を〜に改める」「〜の次に〜を加える」のような書き方は、plain で「何が・どう変わるか」に言い直す。',
     '- 日付は yyyy/MM/dd。和暦は 令和N年＝西暦(2018+N)年 で換算する（例：令和9年2月＝2027/02）。',
     '- 「令和N年度」は令和N年4月〜令和N+1年3月。年度と暦年を混同しない（例：令和9年度の改定準備で「2月」とあれば、文脈上は令和9年2月＝2027/02 のことが多い。原文の年を必ず確認）。',
     '- timeline と flow で同じ出来事の日付が食い違わないようにする。',
@@ -526,6 +535,13 @@ function explain_(id, force) {
       flow: { title: '手続き・仕組みの流れの名前', steps: [{ label: 'ステップ名（10字以内）', detail: '説明（30字以内）' }] },
       todo: ['読み手がやること・確認すること（最大4つ）'],
       terms: [{ word: '用語', meaning: '意味（40字以内）' }],
+      excerpts: [{
+        ref: '出どころ（例：第五十七条第一項／資料1 p.3）',
+        quote: '原文からそのまま抜き出した重要な一文（150字以内。途中を省くときは…）',
+        before: '改正前の同じ箇所（法令改正で、改正前がある場合だけ。そのまま抜き出し）',
+        plain: 'かみくだくと（中学生でも分かる言葉で80字以内）',
+        why: '読み手にとってなぜ大事か（50字以内）',
+      }],
       caution: '注意点・情報の不確かな点（60字以内）',
     }),
     '',
@@ -535,7 +551,7 @@ function explain_(id, force) {
     '情報源：' + src + '（' + date + '）',
     'URL：' + url,
     '',
-    '# 原文テキスト',
+    lawDiff ? '# 原文テキスト（e-Gov 法令API から取得した、改正前と改正後の条文。変わった条だけ）' : '# 原文テキスト',
     body || '（取得できませんでした）',
     '',
     '# 添付PDF資料',
@@ -556,6 +572,16 @@ function explain_(id, force) {
   try { data = JSON.parse(txt.replace(/^```(json)?|```$/g, '').trim()); }
   catch (e) { return { error: '解説の形式が読めませんでした。もう一度お試しください' }; }
   data.hasBody = body.length > 200 || read.length > 0;
+  // 抜き出しが本当に原文どおりかを照合（PDFは照合できないので null）
+  const norm = t => String(t || '').replace(/[\s　]/g, '');
+  const srcNorm = norm(body);
+  data.excerpts = (Array.isArray(data.excerpts) ? data.excerpts : []).filter(x => x && x.quote).map(x => {
+    const parts = String(x.quote).split(/…|\.\.\./).map(norm).filter(p => p.length >= 4);
+    x.verified = srcNorm.length > 200 && parts.length ? parts.every(p => srcNorm.indexOf(p) >= 0) : null;
+    if (x.verified === false && read.length) x.verified = null;   // PDF由来の可能性
+    return x;
+  });
+  if (lawDiff) data.lawRevs = lawDiff.revs;
   // ページ内のPDF（最大10件）。AIが読んだものは read:true
   data.pdfs = pdfs.slice(0, 10).map(pd => ({ name: pd.name, url: pd.url, read: !!pd.read }));
 
@@ -563,4 +589,72 @@ function explain_(id, force) {
   if (hit) ex.getRange(hit.getRow(), 2, 1, 2).setValues([[fmt_(new Date()), json]]);
   else ex.appendRow([String(id), fmt_(new Date()), json]);
   return { ok: true, cached: false, data: data };
+}
+
+/* ================= 法令の改正前後の差分（e-Gov 法令API v2） ================= */
+const LAW_API = 'https://laws.e-gov.go.jp/api/2/';
+
+function lawJson_(path) {
+  const res = UrlFetchApp.fetch(LAW_API + path, { muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error('法令API ' + res.getResponseCode());
+  return JSON.parse(res.getContentText('UTF-8'));
+}
+
+/** 本則（MainProvision）の条ごとのテキスト { '第五十七条': '…' } */
+function lawArticles_(revisionId) {
+  const res = UrlFetchApp.fetch(LAW_API + 'law_data/' + encodeURIComponent(revisionId) + '?response_format=xml&law_full_text_format=xml', { muteHttpExceptions: true });
+  if (res.getResponseCode() !== 200) throw new Error('法令本文 ' + res.getResponseCode());
+  const xml = res.getContentText('UTF-8');
+  const mp = (xml.match(/<MainProvision[\s\S]*?<\/MainProvision>/) || [''])[0];
+  const out = {};
+  (mp.match(/<Article\s[\s\S]*?<\/Article>/g) || []).forEach(a => {
+    const t = (a.match(/<ArticleTitle>([\s\S]*?)<\/ArticleTitle>/) || [])[1];
+    if (!t) return;
+    out[t.replace(/<[^>]+>/g, '')] = a
+      .replace(/<(ParagraphNum|ItemTitle|Subitem1Title)>/g, '\n$&')
+      .replace(/<[^>]+>/g, '').replace(/[ \t]+/g, '').replace(/\n\s*\n+/g, '\n').trim();
+  });
+  return out;
+}
+
+/**
+ * 記事の日付に更新された改正（最大2件）について、改正前→改正後で変わった条を抜き出す
+ * @return {{text:string, revs:Array}}
+ */
+function lawDiff_(lawId, itemDate, revId) {
+  const revs = (lawJson_('law_revisions/' + lawId + '?response_format=json').revisions || []);
+  if (!revs.length) throw new Error('改正履歴なし');
+  const day = String(itemDate).replace(/\//g, '-').slice(0, 10);
+  // 記事が指している改正を先頭に、同じ日に更新された改正を続ける（最大2件）
+  let idx = revs.map((r, i) => r.law_revision_id === revId ? i : -1).filter(i => i >= 0);
+  revs.forEach((r, i) => { if (String(r.updated || '').slice(0, 10) === day && idx.indexOf(i) < 0) idx.push(i); });
+  if (!idx.length) idx = [0];
+  idx = idx.slice(0, 2);
+
+  const blocks = [], revInfo = [];
+  let budget = 24000;
+  idx.forEach(i => {
+    const cur = revs[i], prev = revs[i + 1];
+    revInfo.push({
+      title: cur.amendment_law_title || '', num: cur.amendment_law_num || '',
+      enforce: (cur.amendment_enforcement_date || '').replace(/-/g, '/'),
+      comment: cur.amendment_enforcement_comment || '', status: cur.current_revision_status || '',
+    });
+    if (!prev || budget <= 0) return;
+    const A = lawArticles_(cur.law_revision_id), B = lawArticles_(prev.law_revision_id);
+    const keys = [...new Set(Object.keys(A).concat(Object.keys(B)))];
+    const changed = keys.filter(k => (A[k] || '') !== (B[k] || ''));
+    let blk = '## 改正法：' + cur.amendment_law_title + '（' + cur.amendment_law_num + '）／施行 ' +
+      (cur.amendment_enforcement_date || cur.amendment_enforcement_comment || '未定') + '\n変わった条：' + changed.length + '件\n';
+    changed.slice(0, 12).forEach(k => {
+      if (budget <= 0) return;
+      const before = (B[k] || '（新設）').slice(0, 1800), after = (A[k] || '（削除）').slice(0, 1800);
+      const piece = '\n### ' + k + '\n【改正前】\n' + before + '\n【改正後】\n' + after + '\n';
+      budget -= piece.length;
+      blk += piece;
+    });
+    if (changed.length > 12) blk += '\n（ほか ' + (changed.length - 12) + ' 条も変更あり）\n';
+    blocks.push(blk);
+  });
+  return { text: blocks.join('\n'), revs: revInfo };
 }

@@ -89,6 +89,19 @@
   #health summary{cursor:pointer}
   #health table{width:100%;border-collapse:collapse;margin-top:6px}
   #health td{padding:4px 2px;border-top:1px solid var(--line)}
+  .x-ex{border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:10px}
+  .x-ex:first-of-type{margin-top:0}
+  .x-ex .ref{display:flex;align-items:center;gap:6px;font-weight:bold;color:var(--acc);font-size:13px;margin-bottom:6px}
+  .x-ex .ref em{font-style:normal;font-weight:normal;font-size:11px;border-radius:6px;padding:1px 6px}
+  .ok{background:#e8f1ec;color:#2f6b4f}.ng{background:#fdecea;color:#b03a2e}.na{background:#eee;color:#666}
+  .x-q{font-family:"Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif;font-size:14px;line-height:1.75;padding:8px 10px;border-radius:8px;white-space:pre-wrap}
+  .x-q small{display:block;font-family:-apple-system,"Hiragino Sans",sans-serif;font-size:11px;font-weight:bold;margin-bottom:2px}
+  .x-q.bf{background:#f6f3f3;color:#777;border-left:4px solid #ccc;margin-bottom:6px}
+  .x-q.af{background:#f6faf7;border-left:4px solid var(--acc)}
+  .x-pl{margin-top:8px;background:#fffbea;border-radius:8px;padding:8px 10px;line-height:1.6;font-size:14px}
+  .x-pl b{color:#8a6100}
+  .x-why{margin-top:5px;font-size:12px;color:var(--sub);line-height:1.5}
+  .x-revs td{font-size:12px}
   #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#333;color:#fff;padding:8px 14px;border-radius:8px;font-size:13px;display:none}
 </style>
 </head>
@@ -246,7 +259,7 @@ const lvIcon = { '高': '🔴', '中': '🟡', '低': '🟢', 'なし': '⚪' };
 async function openExplain(id, force) {
   const it = DATA.items.find(x => x.id === id);
   $('#sheetTitle').textContent = it.title;
-  $('#sheetBody').innerHTML = '<div class="spin"></div><div class="empty" style="padding:0">AIが資料を読んで図解を作成中…（PDFがあると1分ほど）</div>';
+  $('#sheetBody').innerHTML = '<div class="spin"></div><div class="empty" style="padding:0">AIが原文を読んで図解を作成中…（法令や PDF は1分ほど）</div>';
   $('#sheet').style.display = 'block';
   document.body.style.overflow = 'hidden';
   try {
@@ -265,6 +278,18 @@ function drawExplain(d, it) {
     <p>${esc(d.summary || '')}</p>
     <div class="x-imp lv-${esc(lv)}">${lvIcon[lv] || '⚪'} うちへの影響：${esc(lv)}</div>
     ${d.impact && d.impact.reason ? `<p style="margin-top:6px;font-size:13px;color:#666;text-align:center">${esc(d.impact.reason)}</p>` : ''}</div>`;
+  const ex = arr(d.excerpts);
+  if (ex.length) h += `<div class="x-sec"><h3>📜 原文のここが大事</h3>${ex.map(x => `
+    <div class="x-ex">
+      <div class="ref">📍 ${esc(x.ref || '')}${x.verified === true ? '<em class="ok">✔ 原文と一致</em>' : x.verified === false ? '<em class="ng">⚠ 原文で要確認</em>' : '<em class="na">PDF資料より</em>'}</div>
+      ${x.before ? `<div class="x-q bf"><small>改正前</small>${esc(x.before)}</div>` : ''}
+      <div class="x-q af"><small>${x.before ? '改正後' : '原文'}</small>${esc(x.quote)}</div>
+      <div class="x-pl"><b>👉 つまり：</b>${esc(x.plain || '')}</div>
+      ${x.why ? `<div class="x-why">💡 ${esc(x.why)}</div>` : ''}
+    </div>`).join('')}</div>`;
+  const revs = arr(d.lawRevs);
+  if (revs.length) h += `<div class="x-sec"><h3>⚖️ どの改正？</h3><table class="x-tbl x-revs"><thead><tr><th>改正法</th><th>施行</th></tr></thead><tbody>${
+    revs.map(r => `<tr><td>${esc(r.title)}<br><span style="color:#888">${esc(r.num)}</span></td><td>${esc(r.enforce || r.comment || '未定')}${r.status === 'UnEnforced' ? '<br><span style="color:#b03a2e">未施行</span>' : ''}</td></tr>`).join('')}</tbody></table></div>`;
   const who = arr(d.who);
   if (who.length) h += `<div class="x-sec"><h3>👥 だれに関係？</h3><div class="x-who">${who.map(w => `<span>${esc(w)}</span>`).join('')}</div></div>`;
   const pts = arr(d.points);
