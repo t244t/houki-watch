@@ -579,6 +579,11 @@ function explain_(id, force) {
     const parts = String(x.quote).split(/…|\.\.\./).map(norm).filter(p => p.length >= 4);
     x.verified = srcNorm.length > 200 && parts.length ? parts.every(p => srcNorm.indexOf(p) >= 0) : null;
     if (x.verified === false && read.length) x.verified = null;   // PDF由来の可能性
+    // 「改正前」も原文どおりか照合。条文でない説明文などが入っていたら消す（説明は plain に任せる）
+    if (x.before) {
+      const bp = String(x.before).split(/…|\.\.\./).map(norm).filter(p => p.length >= 4);
+      if (!bp.length || !bp.every(p => srcNorm.indexOf(p) >= 0)) x.before = '';
+    }
     return x;
   });
   if (lawDiff) data.lawRevs = lawDiff.revs;
